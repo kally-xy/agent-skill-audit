@@ -1,0 +1,133 @@
+# agent-skill-audit
+
+Audit a directory of AI agent skills before you let an agent run them.
+
+Agent skills are usually just a folder with a `SKILL.md` file — frontmatter
+with a `name` and `description`, instructions for the agent, and often
+scripts the agent may execute. That makes skills easy to share, and just as
+easy to share badly: missing metadata so the agent picks the wrong skill,
+duplicate names that shadow each other, install scripts that pipe remote
+code into a shell, or a hardcoded API key someone forgot to remove.
+
+`agent-skill-audit` scans a tree of skills and reports those problems. It is
+**read-only**: nothing it finds is ever executed. It has **zero
+dependencies** (Python 3.10+ standard library only), so it runs anywhere an
+agent does.
+
+## Install
+
+```bash
+pip install agent-skill-audit
+```
+
+Or run it straight from a checkout, no install needed:
+
+```bash
+PYTHONPATH=src python3 -m agent_skill_audit path/to/skills
+```
+
+## Usage
+
+```bash
+agent-skill-audit ~/.config/agent/skills
+```
+
+Example output:
+
+```text
+ERROR [missing-description] pdf-tools (pdf-tools/SKILL.md): frontmatter is missing 'description'
+WARN  [pipe-to-shell] deploy-helper (deploy-helper/scripts/setup.sh): line 3: downloads remote code and pipes it straight into a shell
+INFO  [has-scripts] deploy-helper (deploy-helper): ships 1 script(s): deploy-helper/scripts/setup.sh
+
+42 skill(s) audited in /home/you/skills: 1 error(s), 1 warning(s), 1 info
+```
+
+Point it at a single skill folder or at a whole collection — every
+directory containing a `SKILL.md` is audited.
+
+### Options
+
+| Flag | Meaning |
+| --- | --- |
+| `--format json` | Machine-readable report (skills, findings, counts) |
+| `--fail-on error\|warning\|info\|never` | Lowest severity that exits `1` (default: `error`) |
+| `--quiet` | Print only the summary line |
+
+Exit codes: `0` clean at the chosen threshold, `1` findings at or above it,
+`2` usage error (for example a path that is not a directory). That makes it
+a drop-in CI check for a skills repository:
+
+```yaml
+- run: pip install agent-skill-audit
+- run: agent-skill-audit skills/ --fail-on warning
+```
+
+## What it checks
+
+**Structure (errors)**
+
+- `SKILL.md` without a YAML frontmatter block
+- missing `name` or `description` in frontmatter
+- the same skill `name` used by two directories (one silently shadows the other)
+- no skills found at all under the given path
+
+**Structure (warnings)**
+
+- frontmatter `name` not matching the directory name
+- a description too short for an agent to route on
+- symlinks inside a skill, oversized files (> 1 MB)
+
+**Risky content (warnings)** — heuristics for a human reviewer, not proof
+of malice:
+
+- `curl … | sh` style download-and-execute
+- `rm -rf` aimed at `/`, `~` or `$HOME`, `chmod 777`, `sudo`
+- dynamic `eval`/`exec`, base64 decoded into a shell
+- reverse-shell shapes, references to credential/wallet storage
+
+**Secrets (errors)**
+
+- private key blocks, AWS access key ids, GitHub tokens
+- hardcoded `api_key`/`secret`/`token`/`password` assignments
+- seed phrase / mnemonic values
+
+**Inventory (info)**
+
+- which skills ship scripts, and where they are — so you know what an
+  agent could end up running before you install a collection.
+
+## Library use
+
+```python
+from agent_skill_audit import audit
+
+result = audit("path/to/skills")
+print(result.counts)            # {'info': 3, 'warning': 1, 'error': 0}
+for finding in result.findings:
+    print(finding.severity, finding.code, finding.skill, finding.message)
+```
+
+## Examples
+
+`examples/good-skill` passes cleanly. `examples/risky-skill` deliberately
+contains a download-and-execute script so you can see a warning:
+
+```bash
+agent-skill-audit examples
+```
+
+## Development
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## Contributing
+
+Issues and pull requests are welcome — especially new checks with a test
+case, and false-positive reports with the line that triggered them. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
