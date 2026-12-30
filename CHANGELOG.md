@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.1 — 2026-12-30
+
+False-positive fixes from dogfooding on a real 400-skill collection
+(errors 15 → 5, warnings 421 → 391; the remaining findings are
+genuine):
+
+- Nested skills are no longer scanned twice: a subdirectory with its
+  own `SKILL.md` is audited as its own skill, not also as part of its
+  parent.
+- A bare private-key header (how security docs and regex tables
+  discuss keys) is now a `private-key-mention` warning; the error
+  requires actual base64 key material after the header.
+- Placeholder credential values (`your-…`, `…EXAMPLE`, `changeme`,
+  `xxx`, …) no longer trigger hardcoded-credential or AWS-key errors.
+- The seed-phrase check requires a quoted 12+ word phrase value; the
+  bare `mnemonic:` label in wallet-library code is not flagged.
+- README gains a CI badge and real example output.
+
 ## 0.2.0 — 2026-12-30
 
 - Context-file check: when the scan root contains any of `AGENTS.md`,

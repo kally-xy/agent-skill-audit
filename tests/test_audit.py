@@ -105,6 +105,74 @@ class AuditTests(unittest.TestCase):
         json.dumps(data)  # must be serialisable
 
 
+class SecretFalsePositiveTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def codes(self, result):
+        return {f.code for f in result.findings}
+
+    def test_bare_private_key_header_is_warning_not_error(self):
+        write_skill(
+            self.root, "docs", GOOD.format(name="docs"),
+            {"refs.md": "grep for -----BEGIN RSA PRIVATE KEY----- "
+                        "to find leaked keys.\n"})
+        result = audit(self.root)
+        self.assertIn("private-key-mention", self.codes(result))
+        self.assertNotIn("private-key", self.codes(result))
+        self.assertEqual(result.counts["error"], 0)
+
+    def test_private_key_with_material_is_error(self):
+        material = "A" * 64
+        write_skill(
+            self.root, "leak", GOOD.format(name="leak"),
+            {"key.txt": f"-----BEGIN PRIVATE KEY-----\n{material}\n"
+                        f"-----END PRIVATE KEY-----\n"})
+        result = audit(self.root)
+        self.assertIn("private-key", self.codes(result))
+
+    def test_placeholder_credentials_are_clean(self):
+        write_skill(
+            self.root, "cfg", GOOD.format(name="cfg"),
+            {"notes.md": "apiKey: 'YOUR_ALGOLIA_API_KEY_HERE'\n"
+                         "secret = 'your-turn-key-secret-value'\n"
+                         "aws = AKIAIOSFODNN7EXAMPLE\n"})
+        result = audit(self.root)
+        self.assertEqual(result.counts["error"], 0)
+
+    def test_seed_label_without_phrase_is_clean(self):
+        write_skill(
+            self.root, "wallet", GOOD.format(name="wallet"),
+            {"lib.js": "const opts = { mnemonic: null, path: \"m/44'\" };\n"})
+        result = audit(self.root)
+        self.assertNotIn("seed-phrase", self.codes(result))
+
+    def test_seed_phrase_value_is_error(self):
+        phrase = " ".join(["abandon"] * 11 + ["about"])
+        write_skill(
+            self.root, "wallet", GOOD.format(name="wallet"),
+            {"notes.md": f"mnemonic: '{phrase}'\n"})
+        result = audit(self.root)
+        self.assertIn("seed-phrase", self.codes(result))
+
+    def test_nested_skill_not_double_counted(self):
+        write_skill(
+            self.root, "parent", GOOD.format(name="parent"),
+            {"skills/child/SKILL.md": GOOD.format(name="child"),
+             "skills/child/notes.md":
+                 "api_key = 'abcdef0123456789abcdef'\n"})
+        result = audit(self.root)
+        hits = [f for f in result.findings
+                if f.code == "api-key-assignment"]
+        self.assertEqual(len(result.skills), 2)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].skill, "child")
+
+
 class ContextFileTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -40,18 +40,34 @@ RISKY_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
 ]
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
-    ("private-key", re.compile(r"-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----"),
-     "contains a private key block"),
     ("api-key-assignment", re.compile(
-        r"(?i)\b(api[_-]?key|secret|token|password)\s*[:=]\s*['\"][A-Za-z0-9_\-./+]{16,}['\"]"),
+        r"(?i)\b(api[_-]?key|secret|token|password)\s*[:=]\s*"
+        r"['\"]([A-Za-z0-9_\-./+]{16,})['\"]"),
      "looks like a hardcoded credential"),
-    ("seed-phrase", re.compile(r"(?i)\b(seed phrase|mnemonic|recovery phrase)\s*[:=]"),
-     "mentions a seed/mnemonic value"),
-    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    # A quoted phrase of 12+ words after a seed/mnemonic label. The bare
+    # label alone is common in wallet-library code and docs, so it is
+    # not flagged.
+    ("seed-phrase", re.compile(
+        r"(?i)\b(seed phrase|mnemonic|recovery phrase)\s*[:=]\s*"
+        r"['\"][a-z]+(?: [a-z]+){11,}['\"]"),
+     "contains a seed/mnemonic phrase value"),
+    ("aws-access-key", re.compile(r"\b(AKIA[0-9A-Z]{16})\b"),
      "contains an AWS access key id"),
     ("github-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),
      "contains a GitHub token"),
 ]
+
+# A private-key header followed by base64 key material is a leaked key
+# (error). The bare header alone is how security docs and regex tables
+# *discuss* keys, so it is only a warning.
+PRIVATE_KEY_HEADER = re.compile(
+    r"-----BEGIN (RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----")
+_KEY_MATERIAL = re.compile(r"^[A-Za-z0-9+/=]{40,}$")
+
+# Values that are obviously placeholders, not live credentials. Applied
+# to the captured value of a secret pattern.
+PLACEHOLDER_VALUE = re.compile(
+    r"(?i)(your[-_]|example|placeholder|changeme|change-me|x{3,}|\*{3,})")
 
 # Phrases that try to override the agent's instructions, extract its
 # system prompt, or hide actions from the user (English + Indonesian).
@@ -203,14 +219,32 @@ def discover_skills(root: Path) -> list[Path]:
 
 def _scan_text(skill_name: str, rel: str, text: str) -> list[Finding]:
     findings: list[Finding] = []
-    for lineno, line in enumerate(text.splitlines(), start=1):
+    lines = text.splitlines()
+    for lineno, line in enumerate(lines, start=1):
         for code, pattern, why in RISKY_PATTERNS:
             if pattern.search(line):
                 findings.append(Finding(
                     "warning", code, skill_name, rel,
                     f"line {lineno}: {why}", lineno))
+        if PRIVATE_KEY_HEADER.search(line):
+            following = [ln.strip() for ln in lines[lineno:lineno + 3]
+                         if ln.strip()]
+            if following and _KEY_MATERIAL.match(following[0]):
+                findings.append(Finding(
+                    "error", "private-key", skill_name, rel,
+                    f"line {lineno}: contains a private key block", lineno))
+            else:
+                findings.append(Finding(
+                    "warning", "private-key-mention", skill_name, rel,
+                    f"line {lineno}: mentions a private key header "
+                    f"without key material; check it is only discussion",
+                    lineno))
         for code, pattern, why in SECRET_PATTERNS:
-            if pattern.search(line):
+            match = pattern.search(line)
+            if match:
+                value = match.group(match.lastindex) if match.lastindex else ""
+                if value and PLACEHOLDER_VALUE.search(value):
+                    continue
                 findings.append(Finding(
                     "error", code, skill_name, rel,
                     f"line {lineno}: {why}", lineno))
@@ -381,7 +415,14 @@ def audit_skill(directory: Path, root: Path) -> SkillReport:
         label, f"{rel_dir}/SKILL.md", text, directory))
 
     for dirpath, dirnames, filenames in os.walk(directory):
-        dirnames[:] = [d for d in dirnames if d != ".git"]
+        # Prune nested skills: a subdirectory with its own SKILL.md is
+        # audited as a separate skill, so scanning it here too would
+        # double-count its findings under the parent.
+        dirnames[:] = [
+            d for d in dirnames
+            if d != ".git"
+            and not (Path(dirpath) / d / "SKILL.md").is_file()
+        ]
         for filename in sorted(filenames):
             path = Path(dirpath) / filename
             rel = str(path.relative_to(root)) if root != directory else str(

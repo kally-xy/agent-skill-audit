@@ -1,5 +1,7 @@
 # agent-skill-audit
 
+[![CI](https://github.com/kally-xy/agent-skill-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/kally-xy/agent-skill-audit/actions/workflows/ci.yml)
+
 Audit a directory of AI agent skills before you let an agent run them.
 
 Agent skills are usually just a folder with a `SKILL.md` file — frontmatter
@@ -32,15 +34,21 @@ PYTHONPATH=src python3 -m agent_skill_audit path/to/skills
 agent-skill-audit ~/.config/agent/skills
 ```
 
-Example output:
+Real output, from auditing this repo's own `examples/` directory
+(`agent-skill-audit examples`):
 
 ```text
-ERROR [missing-description] pdf-tools (pdf-tools/SKILL.md): frontmatter is missing 'description'
-WARN  [pipe-to-shell] deploy-helper (deploy-helper/scripts/setup.sh): line 3: downloads remote code and pipes it straight into a shell
-INFO  [has-scripts] deploy-helper (deploy-helper): ships 1 script(s): deploy-helper/scripts/setup.sh
+WARN  [pipe-to-shell] risky-skill (risky-skill/scripts/setup.sh): line 3: downloads remote code and pipes it straight into a shell
+INFO  [has-scripts] risky-skill (risky-skill): ships 1 script(s): risky-skill/scripts/setup.sh
 
-42 skill(s) audited in /home/you/skills: 1 error(s), 1 warning(s), 1 info
+2 skill(s) audited in ~/workspace/oss/agent-skill-audit/examples: 0 error(s), 1 warning(s), 1 info
 ```
+
+Dogfooded on a real collection of 400 skills, the same command reports
+5 errors, 391 warnings and 94 info findings — the errors are genuine
+(a duplicate skill name, a skill without frontmatter, and an
+illustrative hardcoded key in a "bad code" example), which is exactly
+the kind of thing worth seeing before an agent loads the collection.
 
 Point it at a single skill folder or at a whole collection — every
 directory containing a `SKILL.md` is audited.
@@ -89,9 +97,13 @@ of malice:
 
 **Secrets (errors)**
 
-- private key blocks, AWS access key ids, GitHub tokens
+- private key blocks (header plus key material; a bare header mention
+  in docs is only a `private-key-mention` warning)
+- AWS access key ids, GitHub tokens
 - hardcoded `api_key`/`secret`/`token`/`password` assignments
-- seed phrase / mnemonic values
+  (obvious placeholders like `your-api-key-here` or `…EXAMPLE` exempt)
+- seed phrase / mnemonic values (a quoted 12+ word phrase; the bare
+  label in wallet-library code is not flagged)
 - secret-looking values in real `.env*` files shipped inside a skill
   (reported masked; `.env.example`/`.sample`/`.template` placeholders
   and placeholder values like `your-api-key-here` are exempt)
