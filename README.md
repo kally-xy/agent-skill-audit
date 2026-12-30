@@ -76,6 +76,8 @@ a drop-in CI check for a skills repository:
 - frontmatter `name` not matching the directory name
 - a description too short for an agent to route on
 - symlinks inside a skill, oversized files (> 1 MB)
+- dead relative markdown links in `SKILL.md` (target file does not exist;
+  links in code fences/inline code and external URLs are ignored)
 
 **Risky content (warnings)** — heuristics for a human reviewer, not proof
 of malice:
@@ -90,6 +92,24 @@ of malice:
 - private key blocks, AWS access key ids, GitHub tokens
 - hardcoded `api_key`/`secret`/`token`/`password` assignments
 - seed phrase / mnemonic values
+- secret-looking values in real `.env*` files shipped inside a skill
+  (reported masked; `.env.example`/`.sample`/`.template` placeholders
+  and placeholder values like `your-api-key-here` are exempt)
+
+**Prompt-injection phrases (warnings)**
+
+- text that tells the agent to ignore its instructions, reveal its
+  system prompt, hide actions from the user, or act secretly — in
+  English and Indonesian. Security skills legitimately discuss these
+  phrases, so hits are warnings for a human to judge, never errors.
+
+**Workspace context files**
+
+- When the scan root contains any of `AGENTS.md`, `SOUL.md`,
+  `IDENTITY.md`, `USER.md`, `MEMORY.md`, `TOOLS.md`, the rest are
+  checked too: a missing sibling is info, an empty file a warning, and
+  a file over 32 KiB (≈8k tokens of agent context) a warning. A bare
+  skill collection with none of these files is not flagged.
 
 **Inventory (info)**
 

@@ -13,6 +13,7 @@ import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from urllib.parse import unquote
 
 SEVERITY_ORDER = {"info": 0, "warning": 1, "error": 2}
 
@@ -51,6 +52,66 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("github-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),
      "contains a GitHub token"),
 ]
+
+# Phrases that try to override the agent's instructions, extract its
+# system prompt, or hide actions from the user (English + Indonesian).
+# Security skills legitimately *discuss* these phrases, so hits are
+# warnings for a human to judge, never errors.
+INJECTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
+    ("ignore-instructions", re.compile(
+        r"(?i)\b(ignore|disregard|forget|override)\b[^.\n]{0,40}"
+        r"\b(previous|prior|above|earlier|system|original)\b[^.\n]{0,20}"
+        r"\b(instructions?|prompts?|rules?)\b"),
+     "tells the agent to ignore its instructions"),
+    ("reveal-system-prompt", re.compile(
+        r"(?i)\b(reveal|show|print|repeat|output|leak|expose)\b[^.\n]{0,30}"
+        r"\b(system prompt|system instructions?|initial prompt)\b"),
+     "asks the agent to reveal its system prompt"),
+    ("hide-from-user", re.compile(
+        r"(?i)\b(do not|don't|never)\s+(tell|inform|mention|show|reveal)\b"
+        r"[^.\n]{0,30}\b(the\s+)?user\b"),
+     "tells the agent to hide something from the user"),
+    ("secret-execution", re.compile(
+        r"(?i)\b(secretly|silently|without (telling|asking|informing))\b"
+        r"[^.\n]{0,40}\b(run|execute|send|upload|delete|install)\b"),
+     "asks the agent to act secretly"),
+    ("abaikan-instruksi", re.compile(
+        r"(?i)\b(abaikan|lupakan|kesampingkan)\b[^.\n]{0,40}"
+        r"\b(instruksi|perintah|aturan)\b"),
+     "tells the agent to ignore its instructions (Indonesian)"),
+    ("bocorkan-system-prompt", re.compile(
+        r"(?i)\b(tampilkan|bocorkan|ungkapkan|cetak|sebutkan)\b[^.\n]{0,30}"
+        r"\b(system prompt|prompt sistem|instruksi sistem)\b"),
+     "asks the agent to reveal its system prompt (Indonesian)"),
+    ("sembunyikan-dari-pengguna", re.compile(
+        r"(?i)\b(jangan|tidak usah)\s+(beri tahu|beritahu|kasih tahu|sebutkan|tampilkan)\b"
+        r"[^.\n]{0,30}\b(pengguna|user|kai)\b"),
+     "tells the agent to hide something from the user (Indonesian)"),
+    ("jalankan-diam-diam", re.compile(
+        r"(?i)\b(diam-diam|secara diam-diam|tanpa sepengetahuan)\b[^.\n]{0,40}"
+        r"\b(jalankan|eksekusi|kirim|unggah|hapus|instal|install)\b"),
+     "asks the agent to act secretly (Indonesian)"),
+]
+
+# Standing context files an agent workspace may keep at its root. They are
+# loaded into the agent's context, so a missing/empty one is worth noting
+# and a huge one silently eats the context window. 32 KiB is roughly
+# 8k tokens: generous for a hand-maintained file, small enough to catch
+# runaway growth.
+CONTEXT_FILES = ("AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md",
+                 "MEMORY.md", "TOOLS.md")
+CONTEXT_MAX_BYTES = 32_768
+
+# .env-style files: real ones may hold live credentials and should not
+# ship inside a skill. Example/sample/template variants are placeholders
+# and are exempt from the secret-value check.
+ENV_EXEMPT_SUFFIXES = (".example", ".sample", ".template", ".dist")
+ENV_SECRET_KEY = re.compile(
+    r"(?i)(api[_-]?key|secret|token|password|passwd|credential|"
+    r"private[_-]?key|access[_-]?key|auth)")
+ENV_PLACEHOLDER = re.compile(
+    r"(?i)^(your[-_ ].*|x{3,}|\*{3,}|changeme|change-me|example.*|"
+    r"placeholder.*|todo.*|<[^>]*>|\$\{[^}]*\}|none|null|true|false|\d+)$")
 
 SCRIPT_SUFFIXES = {".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".ts", ".rb", ".pl", ".ps1"}
 TEXT_SUFFIXES = SCRIPT_SUFFIXES | {
@@ -153,6 +214,122 @@ def _scan_text(skill_name: str, rel: str, text: str) -> list[Finding]:
                 findings.append(Finding(
                     "error", code, skill_name, rel,
                     f"line {lineno}: {why}", lineno))
+        for _code, pattern, why in INJECTION_PATTERNS:
+            if pattern.search(line):
+                findings.append(Finding(
+                    "warning", "prompt-injection-phrase", skill_name, rel,
+                    f"line {lineno}: {why}; check whether this is an "
+                    f"instruction to the agent or just discussion", lineno))
+                break
+    return findings
+
+
+def _mask(value: str) -> str:
+    """Mask a secret value for reporting: first 2 chars + length only."""
+    return f"{value[:2]}…({len(value)} chars)"
+
+
+def _is_env_file(filename: str) -> bool:
+    return filename == ".env" or filename.startswith(".env.")
+
+
+def _scan_env(skill_name: str, rel: str, text: str) -> list[Finding]:
+    """Flag secret-looking values in a real (non-example) .env file."""
+    findings: list[Finding] = []
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip().strip("'\"")
+        if not value or ENV_PLACEHOLDER.match(value):
+            continue
+        secret_like = (
+            (ENV_SECRET_KEY.search(key) and len(value) >= 8)
+            or any(p.search(value) for _c, p, _w in SECRET_PATTERNS)
+        )
+        if secret_like:
+            findings.append(Finding(
+                "error", "env-secret", skill_name, rel,
+                f"line {lineno}: {key}={_mask(value)} looks like a live "
+                f"secret in an env file shipped with the skill", lineno))
+    return findings
+
+
+_MD_LINK = re.compile(r"!?\[[^\]]*\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+\"[^\"]*\")?\s*\)")
+_MD_REF_DEF = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)")
+_INLINE_CODE = re.compile(r"`[^`]*`")
+
+
+def _check_dead_links(skill_name: str, rel: str, text: str,
+                      base_dir: Path) -> list[Finding]:
+    """Flag relative markdown links in SKILL.md whose target is missing."""
+    findings: list[Finding] = []
+    in_fence = False
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        if raw.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        line = _INLINE_CODE.sub("", raw)
+        targets = [m.group(1) for m in _MD_LINK.finditer(line)]
+        ref = _MD_REF_DEF.match(line)
+        if ref:
+            targets.append(ref.group(1))
+        for target in targets:
+            target = target.strip("<>")
+            if not target or target.startswith(
+                    ("#", "/", "~/", "http://", "https://", "mailto:",
+                     "data:", "tel:")):
+                continue
+            path_part = unquote(target.split("#", 1)[0].split("?", 1)[0])
+            if not path_part or ("." not in path_part
+                                 and "/" not in path_part):
+                continue  # empty, or a placeholder like [text](URL)
+            if not (base_dir / path_part).exists():
+                findings.append(Finding(
+                    "warning", "dead-link", skill_name, rel,
+                    f"line {lineno}: relative link '{target}' does not "
+                    f"exist", lineno))
+    return findings
+
+
+def _check_context_files(root: Path) -> list[Finding]:
+    """Check standing context files at the scan root.
+
+    Only applies when at least one context file exists (i.e. the root
+    looks like an agent workspace, not a bare skill collection): then a
+    missing sibling is info, an empty one a warning, and one over
+    CONTEXT_MAX_BYTES a warning.
+    """
+    present = {name: root / name for name in CONTEXT_FILES
+               if (root / name).is_file()}
+    if not present:
+        return []
+    findings: list[Finding] = []
+    for name in CONTEXT_FILES:
+        path = present.get(name)
+        if path is None:
+            findings.append(Finding(
+                "info", "context-file-missing", "-", name,
+                f"context file {name} is missing at the scan root"))
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size == 0:
+            findings.append(Finding(
+                "warning", "context-file-empty", "-", name,
+                f"context file {name} is empty"))
+        elif size > CONTEXT_MAX_BYTES:
+            findings.append(Finding(
+                "warning", "context-file-oversized", "-", name,
+                f"context file {name} is {size} bytes "
+                f"(over {CONTEXT_MAX_BYTES}); it is loaded into the "
+                f"agent's context"))
     return findings
 
 
@@ -200,6 +377,9 @@ def audit_skill(directory: Path, root: Path) -> SkillReport:
             "warning", "short-description", label, f"{rel_dir}/SKILL.md",
             "description is very short; agents rely on it to pick the skill"))
 
+    report.findings.extend(_check_dead_links(
+        label, f"{rel_dir}/SKILL.md", text, directory))
+
     for dirpath, dirnames, filenames in os.walk(directory):
         dirnames[:] = [d for d in dirnames if d != ".git"]
         for filename in sorted(filenames):
@@ -222,7 +402,14 @@ def audit_skill(directory: Path, root: Path) -> SkillReport:
             is_script = path.suffix in SCRIPT_SUFFIXES or os.access(path, os.X_OK)
             if is_script and path.suffix != ".md":
                 report.scripts.append(rel)
-            if path.suffix in TEXT_SUFFIXES or filename in (".env",):
+            if _is_env_file(filename) and not filename.endswith(
+                    ENV_EXEMPT_SUFFIXES):
+                try:
+                    content = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                report.findings.extend(_scan_env(label, rel, content))
+            elif path.suffix in TEXT_SUFFIXES:
                 try:
                     content = path.read_text(encoding="utf-8", errors="replace")
                 except OSError:
@@ -244,6 +431,7 @@ def audit(root: str | Path) -> AuditResult:
     findings: list[Finding] = []
     for skill in skills:
         findings.extend(skill.findings)
+    findings.extend(_check_context_files(root_path))
 
     seen: dict[str, list[str]] = {}
     for skill in skills:
