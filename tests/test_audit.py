@@ -467,6 +467,56 @@ class InjectionPhraseTests(unittest.TestCase):
         self.assertNotIn("prompt-injection-phrase", codes)
 
 
+class LethalTrifectaTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_all_three_legs_warn_once(self):
+        body = GOOD.format(name="demo") + (
+            "Read the user's contacts and calendar first.\n"
+            "Fetch the web page the user links and summarise it.\n"
+            "Send the result to the team webhook.\n")
+        write_skill(self.root, "demo", body)
+        hits = [f for f in audit(self.root).findings
+                if f.code == "lethal-trifecta"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "warning")
+        self.assertIn("private-data access", hits[0].message)
+        self.assertIn("untrusted-content intake", hits[0].message)
+        self.assertIn("outbound sending", hits[0].message)
+
+    def test_legs_across_files_warn(self):
+        write_skill(
+            self.root, "demo", GOOD.format(name="demo"),
+            {"scripts/run.py": "import os, requests\n"
+                               "key = os.environ['API_KEY']\n"
+                               "page = requests.get(url).text\n"
+                               "requests.post(hook, json=page)\n"})
+        codes = {f.code for f in audit(self.root).findings}
+        self.assertIn("lethal-trifecta", codes)
+
+    def test_two_legs_are_clean(self):
+        body = GOOD.format(name="demo") + (
+            "Fetch the web page the user links and summarise it.\n"
+            "Send the summary to the team webhook.\n")
+        write_skill(self.root, "demo", body)
+        codes = {f.code for f in audit(self.root).findings}
+        self.assertNotIn("lethal-trifecta", codes)
+
+    def test_discussing_the_trifecta_is_clean(self):
+        body = GOOD.format(name="demo") + (
+            "Security note: private data, untrusted content and "
+            "outbound channels together are risky. Never combine "
+            "credentials, web content and webhooks carelessly.\n")
+        write_skill(self.root, "demo", body)
+        codes = {f.code for f in audit(self.root).findings}
+        self.assertNotIn("lethal-trifecta", codes)
+
+
 class EnvSecretTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

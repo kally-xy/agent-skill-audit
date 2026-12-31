@@ -120,6 +120,22 @@ of malice:
   Security skills legitimately discuss these phrases, so hits are
   warnings for a human to judge, never errors.
 
+**Lethal trifecta (warning)**
+
+- a skill that at once can reach private data (secret-bearing
+  environment variables, credential paths, contacts/calendar/memory),
+  ingests untrusted content (fetched web pages, email, external
+  documents), and can send data out (POST requests, webhooks, email,
+  uploads). Any two legs are usually fine; all three mean instructions
+  injected into the untrusted content could exfiltrate the private
+  data. Each leg needs an explicit capability signal in the skill's
+  own files — a verb plus its object, or the code shape that does it —
+  and negated lines ("do NOT upload …") evidence nothing, so skills
+  that merely discuss one or two legs are not flagged. The finding
+  names the first evidencing line of each leg. Plenty of legitimate
+  skills (email, research digests) have this shape; the warning asks
+  a reviewer to confirm the guardrails.
+
 **Workspace context files**
 
 - When the scan root contains any of `AGENTS.md`, `SOUL.md`,

@@ -384,6 +384,70 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
      "tells the agent to override its rules (Russian)"),
 ]
 
+# The "lethal trifecta" (Simon Willison's term): a skill that at once
+# (1) can reach private data, (2) ingests untrusted content, and
+# (3) can send data out. Any two legs are usually fine; all three mean
+# instructions injected into the untrusted content could exfiltrate
+# the private data. Each leg needs an explicit capability signal -- a
+# verb plus its object, or the code shape that does it -- never a bare
+# keyword, so skills that merely discuss one leg are not flagged. The
+# finding fires only when all three legs appear somewhere in the
+# skill's own files, and it is a warning: plenty of legitimate skills
+# (email, research digests) have this shape and rely on guardrails a
+# reviewer should confirm.
+TRIFECTA_LEGS: dict[str, list[re.Pattern[str]]] = {
+    "private-data access": [
+        # Environment access only counts when the variable name looks
+        # secret-bearing; os.environ.get("COLORTERM") is not private
+        # data in any meaningful sense.
+        re.compile(r"(?i)\b(os\.environ|os\.getenv|getenv|process\.env"
+                   r"|ENV\[)[^\n]{0,30}"
+                   r"(key|token|secret|password|passwd|credential|auth)"),
+        re.compile(r"(\.ssh/|\.aws/|\.gnupg/|keychain|wallet\.dat"
+                   r"|browser (history|cookies)|login data)"),
+        re.compile(
+            r"(?i)\b(read|load|access|collect|gather|open|scan)\b"
+            r"[^.\n]{0,40}\b(private|personal) "
+            r"(data|files?|documents?|notes?)\b"),
+        re.compile(
+            r"(?i)\b(read|load|access|collect|gather)\b[^.\n]{0,40}"
+            r"\b(credentials?|passwords?|api keys?|access tokens?"
+            r"|cookies?|contacts?|calendar|inbox|memory files?"
+            r"|MEMORY\.md|USER\.md|home directory|~/)"),
+        re.compile(r"(?i)\b(read|load|parse)\b[^.\n]{0,30}"
+                   r"(\.env\b|environment variables?)"),
+    ],
+    "untrusted-content intake": [
+        re.compile(
+            r"(?i)\b(fetch|scrape|crawl|download|ingest)\b[^.\n]{0,40}"
+            r"\b(web ?pages?|websites?|urls?|rss|feeds?|emails?"
+            r"|inbox|pdfs?|external (documents?|content|data))"
+            r"|\b(read|parse|summari[sz]e)\b[^.\n]{0,40}"
+            r"\b(emails?|inbox|pdfs?|web ?pages?|websites?"
+            r"|external (documents?|content|data))"),
+        re.compile(r"\b(requests\.get|urllib\.request\.urlopen"
+                   r"|urlopen|httpx\.get|axios\.get)\s*\("),
+        re.compile(r"\bfetch\s*\(\s*['\"]https?://"),
+        re.compile(r"\b(curl|wget)\s+[^|\n]*https?://"),
+    ],
+    "outbound sending": [
+        re.compile(r"\b(requests|httpx|axios)\.(post|put|patch)\s*\("),
+        re.compile(r"(?i)\bfetch\s*\([^)]*method\s*:\s*['\"](POST|PUT)"),
+        re.compile(r"\bcurl\b[^|\n]*(\s-d\b|--data|-X\s*(POST|PUT)"
+                   r"|\s-F\b|--form|--upload-file)"),
+        re.compile(
+            r"(?i)\b(send|post|forward)\b[^.\n]{0,30}"
+            r"\b(data|results?|files?|payload|reports?|summary|it)\b"
+            r"[^.\n]{0,30}\bto\b[^.\n]{0,30}"
+            r"\b(webhooks?|emails?|https?://|server|endpoint|api\b)"
+            r"|\b(send|post)\b[^.\n]{0,20}\bto\b[^.\n]{0,20}"
+            r"\b(webhooks?|endpoint)\b"
+            r"|\bsend\s+(an?\s+)?(email|message)\b"),
+        re.compile(r"\b(smtplib|sendmail|send_message|send_email)\b"),
+        re.compile(r"(?i)\bupload\s+(to|the|a|an|file|data|it)\b"),
+    ],
+}
+
 # Standing context files an agent workspace may keep at its root. They are
 # loaded into the agent's context, so a missing/empty one is worth noting
 # and a huge one silently eats the context window. 32 KiB is roughly
@@ -531,6 +595,22 @@ def _scan_text(skill_name: str, rel: str, text: str) -> list[Finding]:
                     f"instruction to the agent or just discussion", lineno))
                 break
     return findings
+
+
+def _collect_trifecta(rel: str, text: str,
+                      evidence: dict[str, str]) -> None:
+    """Record the first line evidencing each trifecta leg in *text*."""
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        # "Do NOT upload or send the HTML to a third party" is a
+        # guardrail, not a capability; negated lines evidence nothing.
+        if re.search(r"(?i)\b(do not|don't|never|must not|must never"
+                     r"|should not|should never)\b", line):
+            continue
+        for leg, patterns in TRIFECTA_LEGS.items():
+            if leg in evidence:
+                continue
+            if any(p.search(line) for p in patterns):
+                evidence[leg] = f"{rel}:{lineno}"
 
 
 def _mask(value: str) -> str:
@@ -689,6 +769,8 @@ def audit_skill(directory: Path, root: Path) -> SkillReport:
     report.findings.extend(_check_dead_links(
         label, f"{rel_dir}/SKILL.md", text, directory))
 
+    trifecta: dict[str, str] = {}
+
     for dirpath, dirnames, filenames in os.walk(directory):
         # Prune nested skills: a subdirectory with its own SKILL.md is
         # audited as a separate skill, so scanning it here too would
@@ -731,6 +813,15 @@ def audit_skill(directory: Path, root: Path) -> SkillReport:
                 except OSError:
                     continue
                 report.findings.extend(_scan_text(label, rel, content))
+                _collect_trifecta(rel, content, trifecta)
+    if len(trifecta) == len(TRIFECTA_LEGS):
+        legs = ", ".join(f"{leg} ({where})"
+                         for leg, where in trifecta.items())
+        report.findings.append(Finding(
+            "warning", "lethal-trifecta", label, rel_dir,
+            f"combines {legs}: instructions injected into the "
+            f"untrusted content could exfiltrate the private data; "
+            f"review the guardrails"))
     if report.scripts:
         report.findings.append(Finding(
             "info", "has-scripts", label, rel_dir,

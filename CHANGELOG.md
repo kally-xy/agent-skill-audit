@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- New lethal-trifecta check (warning): a skill that at once can reach
+  private data (secret-bearing environment variables, credential
+  paths, contacts/calendar/memory), ingests untrusted content
+  (fetched web pages, email, external documents), and can send data
+  out (POST requests, webhooks, email, uploads) is flagged with the
+  first evidencing line of each leg, since instructions injected
+  into the untrusted content could exfiltrate the private data. Each
+  leg requires an explicit capability signal (verb plus object, or
+  the code shape) somewhere in the skill's own files, and negated
+  lines evidence nothing, so skills with only one or two legs — or
+  merely discussing them — are not flagged. Dogfooding on a real
+  405-skill collection flags 22 skills, mostly API/email/research
+  skills that genuinely combine all three.
 - Prompt-injection phrase check now covers twelve languages, adding
   Japanese, Korean, Vietnamese (diacritic and diacritic-free), Thai,
   Arabic, Hindi (Devanagari and Latin transliteration), and Russian:
