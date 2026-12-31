@@ -8,6 +8,7 @@ import sys
 
 from . import __version__
 from .audit import SEVERITY_ORDER, audit
+from .baseline import BaselineError, apply_baseline, load_baseline, write_baseline
 
 ICONS = {"error": "ERROR", "warning": "WARN ", "info": "INFO "}
 
@@ -29,6 +30,14 @@ def build_parser() -> argparse.ArgumentParser:
                              "(default: error)")
     parser.add_argument("--quiet", action="store_true",
                         help="only print the summary line")
+    baseline = parser.add_mutually_exclusive_group()
+    baseline.add_argument("--baseline", metavar="FILE",
+                          help="hide findings accepted in this baseline file; "
+                               "only new findings are reported and counted "
+                               "toward the exit code")
+    baseline.add_argument("--write-baseline", metavar="FILE",
+                          help="write all current findings to FILE as an "
+                               "accepted-findings baseline and exit 0")
     parser.add_argument("--version", action="version",
                         version=f"%(prog)s {__version__}")
     return parser
@@ -42,9 +51,31 @@ def main(argv: list[str] | None = None) -> int:
         print(f"agent-skill-audit: {exc}", file=sys.stderr)
         return 2
 
+    suppressed = stale = 0
+    try:
+        if args.write_baseline:
+            write_baseline(args.write_baseline, result.findings)
+            print(f"wrote baseline with {len(result.findings)} accepted "
+                  f"finding(s) to {args.write_baseline}")
+            return 0
+        if args.baseline:
+            accepted = load_baseline(args.baseline)
+            new, suppressed, stale = apply_baseline(result.findings, accepted)
+            new_ids = {id(finding) for finding in new}
+            result.findings = new
+            for skill in result.skills:
+                skill.findings = [f for f in skill.findings if id(f) in new_ids]
+    except BaselineError as exc:
+        print(f"agent-skill-audit: {exc}", file=sys.stderr)
+        return 2
+
     counts = result.counts
     if args.format == "json":
-        print(json.dumps(result.to_dict(), indent=2))
+        data = result.to_dict()
+        if args.baseline:
+            data["suppressed"] = suppressed
+            data["stale_baseline_entries"] = stale
+        print(json.dumps(data, indent=2))
     else:
         if not args.quiet:
             for finding in result.findings:
@@ -52,9 +83,16 @@ def main(argv: list[str] | None = None) -> int:
                       f"{finding.skill} ({finding.path}): {finding.message}")
             if result.findings:
                 print()
-        print(f"{len(result.skills)} skill(s) audited in {result.root}: "
-              f"{counts['error']} error(s), {counts['warning']} warning(s), "
-              f"{counts['info']} info")
+        summary = (f"{len(result.skills)} skill(s) audited in {result.root}: "
+                   f"{counts['error']} error(s), {counts['warning']} warning(s), "
+                   f"{counts['info']} info")
+        if args.baseline:
+            summary += f" ({suppressed} suppressed by baseline"
+            if stale:
+                summary += f", {stale} stale baseline entr" \
+                           f"{'y' if stale == 1 else 'ies'}"
+            summary += ")"
+        print(summary)
 
     if args.fail_on == "never":
         return 0

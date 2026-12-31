@@ -60,6 +60,8 @@ directory containing a `SKILL.md` is audited.
 | `--format json` | Machine-readable report (skills, findings, counts) |
 | `--fail-on error\|warning\|info\|never` | Lowest severity that exits `1` (default: `error`) |
 | `--quiet` | Print only the summary line |
+| `--write-baseline FILE` | Write all current findings to `FILE` as accepted, exit `0` |
+| `--baseline FILE` | Hide findings accepted in `FILE`; only new ones are reported and counted toward the exit code |
 
 Exit codes: `0` clean at the chosen threshold, `1` findings at or above it,
 `2` usage error (for example a path that is not a directory). That makes it
@@ -69,6 +71,25 @@ a drop-in CI check for a skills repository:
 - run: pip install agent-skill-audit
 - run: agent-skill-audit skills/ --fail-on warning
 ```
+
+### Adopting on a collection that already has findings
+
+Record the findings you have reviewed and accepted in a baseline file,
+commit it, and later scans only surface what is new:
+
+```bash
+agent-skill-audit skills/ --write-baseline baseline.json   # accept today's findings
+agent-skill-audit skills/ --baseline baseline.json --fail-on warning
+```
+
+Each accepted finding is stored with a fingerprint of its skill, code,
+path, and message with line numbers normalised away, so moving code up
+or down a file does not resurrect it. Identical findings are counted:
+accepting two copies does not accept a third. The summary reports how
+many findings were suppressed and how many baseline entries are stale
+(the accepted problem is gone — rewrite the baseline to prune them).
+A missing or malformed baseline is a usage error (exit `2`), never a
+silent pass.
 
 ## What it checks
 

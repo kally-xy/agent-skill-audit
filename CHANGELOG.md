@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Baseline suppression: `--write-baseline FILE` records all current
+  findings as accepted in a JSON baseline, and `--baseline FILE`
+  hides accepted findings on later scans so only new ones are
+  reported and drive the exit code. Findings are identified by a
+  fingerprint of skill, code, path, and message with line numbers
+  normalised away (moving code does not resurrect an accepted
+  finding), and identical findings are counted rather than
+  deduplicated. The summary reports suppressed and stale baseline
+  entries; a missing or malformed baseline is a usage error
+  (exit 2), never a silent pass.
 - New lethal-trifecta check (warning): a skill that at once can reach
   private data (secret-bearing environment variables, credential
   paths, contacts/calendar/memory), ingests untrusted content
