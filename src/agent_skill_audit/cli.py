@@ -9,6 +9,7 @@ import sys
 from . import __version__
 from .audit import SEVERITY_ORDER, audit
 from .baseline import BaselineError, apply_baseline, load_baseline, write_baseline
+from .sarif import build_sarif
 
 ICONS = {"error": "ERROR", "warning": "WARN ", "info": "INFO "}
 
@@ -22,8 +23,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("path", nargs="?", default=".",
                         help="directory containing skills (default: current directory)")
-    parser.add_argument("--format", choices=("text", "json"), default="text",
-                        help="output format (default: text)")
+    parser.add_argument("--format", choices=("text", "json", "sarif"),
+                        default="text",
+                        help="output format (default: text); sarif is "
+                             "SARIF 2.1.0 for GitHub code scanning")
     parser.add_argument("--fail-on", choices=("error", "warning", "info", "never"),
                         default="error",
                         help="lowest severity that makes the exit code 1 "
@@ -70,7 +73,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     counts = result.counts
-    if args.format == "json":
+    if args.format == "sarif":
+        data = build_sarif(
+            result, version=__version__,
+            suppressed=suppressed if args.baseline else None,
+            stale_baseline_entries=stale if args.baseline else None)
+        print(json.dumps(data, indent=2))
+    elif args.format == "json":
         data = result.to_dict()
         if args.baseline:
             data["suppressed"] = suppressed

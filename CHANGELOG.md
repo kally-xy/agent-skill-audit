@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- SARIF output: `--format sarif` renders the report as SARIF 2.1.0
+  for GitHub code scanning and similar dashboards — one rule per
+  finding code, one result per finding, `error`/`warning`/`info`
+  mapped to SARIF `error`/`warning`/`note`, file and line locations
+  where known, and the baseline fingerprint as each result's
+  `partialFingerprints` entry so dashboards can track a finding
+  across runs. Baseline suppression applies as usual, with the
+  suppressed/stale counts carried in the run properties. Also
+  available as `build_sarif()` for library use.
 - Baseline suppression: `--write-baseline FILE` records all current
   findings as accepted in a JSON baseline, and `--baseline FILE`
   hides accepted findings on later scans so only new ones are

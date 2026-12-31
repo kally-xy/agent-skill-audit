@@ -58,6 +58,7 @@ directory containing a `SKILL.md` is audited.
 | Flag | Meaning |
 | --- | --- |
 | `--format json` | Machine-readable report (skills, findings, counts) |
+| `--format sarif` | SARIF 2.1.0 report for GitHub code scanning and similar dashboards |
 | `--fail-on error\|warning\|info\|never` | Lowest severity that exits `1` (default: `error`) |
 | `--quiet` | Print only the summary line |
 | `--write-baseline FILE` | Write all current findings to `FILE` as accepted, exit `0` |
@@ -90,6 +91,35 @@ many findings were suppressed and how many baseline entries are stale
 (the accepted problem is gone — rewrite the baseline to prune them).
 A missing or malformed baseline is a usage error (exit `2`), never a
 silent pass.
+
+### GitHub code scanning (SARIF)
+
+`--format sarif` writes a SARIF 2.1.0 report — one rule per finding
+code, one result per finding — that GitHub code scanning can ingest
+as alerts:
+
+```bash
+agent-skill-audit skills/ --format sarif > results.sarif
+```
+
+```yaml
+permissions:
+  security-events: write
+steps:
+  - run: pip install agent-skill-audit
+  - run: agent-skill-audit skills/ --format sarif > results.sarif
+    continue-on-error: true   # findings exit 1; still upload the report
+  - uses: github/codeql-action/upload-sarif@v4
+    with:
+      sarif_file: results.sarif
+```
+
+Severities map `error` → `error`, `warning` → `warning`, `info` →
+`note`. Results carry the file (and line, where known) plus the same
+fingerprint the baseline uses as `partialFingerprints`, so an alert
+keeps its identity when code moves. `--baseline` works with SARIF
+too: accepted findings are left out, and the suppressed/stale counts
+ride along in the run properties.
 
 ## What it checks
 

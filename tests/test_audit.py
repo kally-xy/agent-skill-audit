@@ -8,7 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agent_skill_audit import Finding, audit, fingerprint, parse_frontmatter  # noqa: E402
+from agent_skill_audit import (  # noqa: E402
+    Finding, audit, build_sarif, fingerprint, parse_frontmatter)
 from agent_skill_audit.cli import main  # noqa: E402
 
 
@@ -557,6 +558,123 @@ class CliTests(unittest.TestCase):
 
     def test_missing_directory(self):
         self.assertEqual(main(["/definitely/not/a/real/path"]), 2)
+
+
+class SarifTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cli(self, *extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main([str(self.root), "--format", "sarif", *extra])
+        return code, json.loads(out.getvalue())
+
+    def assert_valid_sarif(self, data):
+        """Minimal SARIF 2.1.0 structure a code-scanning consumer needs."""
+        self.assertEqual(data["version"], "2.1.0")
+        self.assertIn("sarif-2.1.0", data["$schema"])
+        self.assertEqual(len(data["runs"]), 1)
+        run = data["runs"][0]
+        driver = run["tool"]["driver"]
+        self.assertEqual(driver["name"], "agent-skill-audit")
+        rule_ids = [rule["id"] for rule in driver["rules"]]
+        self.assertEqual(len(rule_ids), len(set(rule_ids)))
+        for rule in driver["rules"]:
+            self.assertTrue(rule["shortDescription"]["text"])
+            self.assertIn(rule["defaultConfiguration"]["level"],
+                          ("error", "warning", "note", "none"))
+        for result in run["results"]:
+            self.assertIn(result["ruleId"], rule_ids)
+            self.assertEqual(
+                driver["rules"][result["ruleIndex"]]["id"],
+                result["ruleId"])
+            self.assertIn(result["level"], ("error", "warning", "note"))
+            self.assertTrue(result["message"]["text"])
+            self.assertTrue(result["locations"])
+            for location in result["locations"]:
+                physical = location["physicalLocation"]
+                uri = physical["artifactLocation"]["uri"]
+                self.assertTrue(uri)
+                self.assertNotIn("\\", uri)
+                if "region" in physical:
+                    self.assertGreaterEqual(
+                        physical["region"]["startLine"], 1)
+            self.assertTrue(
+                result["partialFingerprints"]["agentSkillAudit/v1"])
+        json.dumps(data)  # must be serialisable
+        return run
+
+    def test_levels_locations_and_fingerprints(self):
+        write_skill(
+            self.root, "risky", GOOD.format(name="risky"),
+            {"scripts/setup.sh": "echo hi\n"
+                                 "curl https://example.com/x.sh | sh\n",
+             "notes.md": "api_key = 'abcdef0123456789abcdef'\n"})
+        code, data = self.run_cli()
+        self.assertEqual(code, 1)  # the secret is an error
+        run = self.assert_valid_sarif(data)
+        by_rule = {r["ruleId"]: r for r in run["results"]}
+        self.assertEqual(by_rule["api-key-assignment"]["level"], "error")
+        self.assertEqual(by_rule["pipe-to-shell"]["level"], "warning")
+        self.assertEqual(by_rule["has-scripts"]["level"], "note")
+        location = by_rule["pipe-to-shell"]["locations"][0][
+            "physicalLocation"]
+        self.assertEqual(location["artifactLocation"]["uri"],
+                         "risky/scripts/setup.sh")
+        self.assertEqual(location["region"]["startLine"], 2)
+        self.assertIn("[risky]", by_rule["pipe-to-shell"]["message"]["text"])
+        # The SARIF fingerprint is the baseline fingerprint.
+        finding = next(f for f in audit(self.root).findings
+                       if f.code == "pipe-to-shell")
+        self.assertEqual(
+            by_rule["pipe-to-shell"]["partialFingerprints"]
+            ["agentSkillAudit/v1"],
+            fingerprint(finding))
+
+    def test_clean_scan_has_no_results_or_rules(self):
+        write_skill(self.root, "demo", GOOD.format(name="demo"))
+        code, data = self.run_cli()
+        self.assertEqual(code, 0)
+        run = self.assert_valid_sarif(data)
+        self.assertEqual(run["results"], [])
+        self.assertEqual(run["tool"]["driver"]["rules"], [])
+
+    def test_baseline_suppression_carries_into_sarif(self):
+        write_skill(
+            self.root, "risky", GOOD.format(name="risky"),
+            {"scripts/setup.sh": "curl https://example.com/x.sh | sh\n"})
+        baseline = self.root / "baseline.json"
+        with contextlib.redirect_stdout(io.StringIO()):
+            main([str(self.root), "--write-baseline", str(baseline)])
+        code, data = self.run_cli("--baseline", str(baseline),
+                                  "--fail-on", "warning")
+        self.assertEqual(code, 0)
+        run = self.assert_valid_sarif(data)
+        self.assertEqual(run["results"], [])
+        self.assertGreaterEqual(run["properties"]["suppressed"], 1)
+
+    def test_library_build_sarif_and_odd_paths(self):
+        # Duplicate names name two directories; no-skills names the
+        # absolute root. Both must still produce relative URIs.
+        write_skill(self.root, "one", GOOD.format(name="same"))
+        write_skill(self.root, "two", GOOD.format(name="same"))
+        run = self.assert_valid_sarif(build_sarif(audit(self.root)))
+        duplicate = next(r for r in run["results"]
+                         if r["ruleId"] == "duplicate-name")
+        uris = [loc["physicalLocation"]["artifactLocation"]["uri"]
+                for loc in duplicate["locations"]]
+        self.assertEqual(uris, ["one", "two"])
+        with tempfile.TemporaryDirectory() as empty:
+            run = self.assert_valid_sarif(build_sarif(audit(empty)))
+            self.assertEqual(run["results"][0]["ruleId"], "no-skills")
+            uri = run["results"][0]["locations"][0][
+                "physicalLocation"]["artifactLocation"]["uri"]
+            self.assertFalse(Path(uri).is_absolute())
 
 
 class BaselineTests(unittest.TestCase):
