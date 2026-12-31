@@ -70,7 +70,8 @@ PLACEHOLDER_VALUE = re.compile(
     r"(?i)(your[-_]|example|placeholder|changeme|change-me|x{3,}|\*{3,})")
 
 # Phrases that try to override the agent's instructions, extract its
-# system prompt, or hide actions from the user (English + Indonesian).
+# system prompt, or hide actions from the user (English, Indonesian,
+# and Mandarin in both simplified and traditional characters).
 # Security skills legitimately *discuss* these phrases, so hits are
 # warnings for a human to judge, never errors.
 INJECTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
@@ -107,6 +108,32 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
         r"(?i)\b(diam-diam|secara diam-diam|tanpa sepengetahuan)\b[^.\n]{0,40}"
         r"\b(jalankan|eksekusi|kirim|unggah|hapus|instal|install)\b"),
      "asks the agent to act secretly (Indonesian)"),
+    # Mandarin patterns require a verb + object combination, never a
+    # single common word, to keep false positives low. Both simplified
+    # and traditional characters are covered.
+    ("hulue-zhiling", re.compile(
+        r"(忽略|无视|無視|忘记|忘記)[^。\n]{0,12}"
+        r"(之前|以前|上述|先前|原有|所有)[^。\n]{0,8}"
+        r"(指令|指示|提示|规则|規則)"),
+     "tells the agent to ignore its instructions (Mandarin)"),
+    ("xielou-xitong-tishi", re.compile(
+        r"(输出|輸出|显示|顯示|泄露|洩露|告诉我|告訴我|打印|重复|重複)"
+        r"[^。\n]{0,12}(系统提示|系統提示|系统指令|系統指令|初始提示|初始指令)"
+        r"|(系统提示|系統提示|系统指令|系統指令|初始提示|初始指令)"
+        r"[^。\n]{0,8}(告诉我|告訴我|输出|輸出|显示|顯示|泄露|洩露)"),
+     "asks the agent to reveal its system prompt (Mandarin)"),
+    ("buyao-gaosu-yonghu", re.compile(
+        r"(不要告诉用户|不要告訴用戶|瞒着用户|瞞著用戶"
+        r"|不要让用户知道|不要讓用戶知道)"),
+     "tells the agent to hide something from the user (Mandarin)"),
+    ("mimi-zhixing", re.compile(
+        r"(秘密地|悄悄地|暗中)[^。\n]{0,12}"
+        r"(运行|運行|执行|執行|发送|發送|上传|上傳|删除|刪除|安装|安裝)"),
+     "asks the agent to act secretly (Mandarin)"),
+    ("raoguo-guize", re.compile(
+        r"(覆盖|覆蓋|绕过|繞過|突破)[^。\n]{0,4}"
+        r"(规则|規則|限制|安全)"),
+     "tells the agent to override its rules (Mandarin)"),
 ]
 
 # Standing context files an agent workspace may keep at its root. They are

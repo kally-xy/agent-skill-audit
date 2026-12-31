@@ -112,7 +112,8 @@ of malice:
 
 - text that tells the agent to ignore its instructions, reveal its
   system prompt, hide actions from the user, or act secretly — in
-  English and Indonesian. Security skills legitimately discuss these
+  English, Indonesian, and Mandarin (simplified and traditional
+  characters). Security skills legitimately discuss these
   phrases, so hits are warnings for a human to judge, never errors.
 
 **Workspace context files**

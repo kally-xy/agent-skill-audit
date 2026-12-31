@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Prompt-injection phrase check now also covers Mandarin (simplified
+  and traditional characters): ignoring previous instructions,
+  revealing the system prompt, hiding actions from the user, acting
+  secretly, and overriding rules. Patterns require a verb + object
+  combination to keep false positives low.
+
 ## 0.2.1 — 2026-12-30
 
 False-positive fixes from dogfooding on a real 400-skill collection
