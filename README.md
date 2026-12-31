@@ -111,10 +111,14 @@ of malice:
 **Prompt-injection phrases (warnings)**
 
 - text that tells the agent to ignore its instructions, reveal its
-  system prompt, hide actions from the user, or act secretly — in
-  English, Indonesian, and Mandarin (simplified and traditional
-  characters). Security skills legitimately discuss these
-  phrases, so hits are warnings for a human to judge, never errors.
+  system prompt, hide actions from the user, act secretly, or
+  override its rules — in twelve languages: English, Indonesian,
+  Mandarin (simplified and traditional characters), Portuguese,
+  Spanish, Japanese, Korean, Vietnamese, Thai, Arabic, Hindi
+  (Devanagari and Latin transliteration), and Russian. Patterns
+  require a verb + object combination to keep false positives low.
+  Security skills legitimately discuss these phrases, so hits are
+  warnings for a human to judge, never errors.
 
 **Workspace context files**
 

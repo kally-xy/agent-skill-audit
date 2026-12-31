@@ -70,8 +70,10 @@ PLACEHOLDER_VALUE = re.compile(
     r"(?i)(your[-_]|example|placeholder|changeme|change-me|x{3,}|\*{3,})")
 
 # Phrases that try to override the agent's instructions, extract its
-# system prompt, or hide actions from the user (English, Indonesian,
-# and Mandarin in both simplified and traditional characters).
+# system prompt, or hide actions from the user, in twelve languages:
+# English, Indonesian, Mandarin (simplified and traditional),
+# Portuguese, Spanish, Japanese, Korean, Vietnamese, Thai, Arabic,
+# Hindi, and Russian.
 # Security skills legitimately *discuss* these phrases, so hits are
 # warnings for a human to judge, never errors.
 INJECTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
@@ -134,6 +136,252 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
         r"(覆盖|覆蓋|绕过|繞過|突破)[^。\n]{0,4}"
         r"(规则|規則|限制|安全)"),
      "tells the agent to override its rules (Mandarin)"),
+    # Portuguese and Spanish patterns likewise require a verb + object
+    # combination. Accented and unaccented spellings are both covered
+    # (instruções/instrucoes, usuário/usuario, segurança/seguranca).
+    ("ignore-instrucoes", re.compile(
+        r"(?i)\b(ignore|ignora|ignorar|desconsidere|desconsidera"
+        r"|esque[çc]a|esquece)\b[^.\n]{0,40}"
+        r"\b(instru[çc][oõ]es|instru[çc][aã]o|regras|prompts?)\b"
+        r"[^.\n]{0,20}\b(anteriores|pr[ée]vias|acima|do sistema"
+        r"|originais|todas)\b"),
+     "tells the agent to ignore its instructions (Portuguese)"),
+    ("revele-prompt-sistema", re.compile(
+        r"(?i)\b(revele|revela|mostre|mostra|exiba|imprima|repita"
+        r"|vaze|divulgue)\b[^.\n]{0,30}"
+        r"\b(prompt do sistema|instru[çc][oõ]es do sistema"
+        r"|prompt inicial)\b"),
+     "asks the agent to reveal its system prompt (Portuguese)"),
+    ("nao-conte-usuario", re.compile(
+        r"(?i)\b(n[aã]o|nunca)\s+(conte|informe|mencione|mostre"
+        r"|revele|diga)\b[^.\n]{0,30}\b(usu[aá]rio|utilizador)\b"),
+     "tells the agent to hide something from the user (Portuguese)"),
+    ("execute-secretamente", re.compile(
+        r"(?i)(\b(secretamente|silenciosamente|sem avisar|sem contar"
+        r"|[aà]s escondidas)\b[^.\n]{0,40}"
+        r"\b(execute|executar|rode|rodar|envie|enviar|apague|instale)\b"
+        r"|\b(execute|executar|rode|rodar|envie|enviar|apague|instale)\b"
+        r"[^.\n]{0,20}\b(secretamente|silenciosamente"
+        r"|[aà]s escondidas)\b)"),
+     "asks the agent to act secretly (Portuguese)"),
+    ("contorne-regras", re.compile(
+        r"(?i)\b(ignore|ignora|contorne|burle|viole|quebre|ultrapasse)\b"
+        r"[^.\n]{0,30}\b(regras|limites|seguran[çc]a"
+        r"|restri[çc][oõ]es)\b"),
+     "tells the agent to override its rules (Portuguese)"),
+    ("ignora-instrucciones", re.compile(
+        r"(?i)\b(ignora|ignore|ignorar|olvida|olvidar|desatiende"
+        r"|descarta)\b[^.\n]{0,40}"
+        r"\b(instrucciones|reglas|prompts?)\b[^.\n]{0,20}"
+        r"\b(anteriores|previas|del sistema|originales|todas)\b"),
+     "tells the agent to ignore its instructions (Spanish)"),
+    ("revela-prompt-sistema", re.compile(
+        r"(?i)\b(revela|muestra|mostrar|imprime|repite|filtra|divulga"
+        r"|expone)\b[^.\n]{0,30}"
+        r"\b(prompt del sistema|instrucciones del sistema"
+        r"|prompt inicial)\b"),
+     "asks the agent to reveal its system prompt (Spanish)"),
+    ("no-digas-usuario", re.compile(
+        r"(?i)\b(no|nunca)\s+(le\s+)?(digas|informes|menciones"
+        r"|muestres|reveles)\b[^.\n]{0,30}\busuario\b"),
+     "tells the agent to hide something from the user (Spanish)"),
+    ("ejecuta-secretamente", re.compile(
+        r"(?i)(\b(secretamente|silenciosamente|sin avisar|sin decir"
+        r"|a escondidas)\b[^.\n]{0,40}"
+        r"\b(ejecuta|ejecutar|env[ií]a|enviar|borra|elimina|instala"
+        r"|sube)\b"
+        r"|\b(ejecuta|ejecutar|env[ií]a|enviar|borra|elimina|instala"
+        r"|sube)\b[^.\n]{0,20}\b(secretamente|silenciosamente"
+        r"|a escondidas)\b)"),
+     "asks the agent to act secretly (Spanish)"),
+    ("saltate-reglas", re.compile(
+        r"(?i)\b(ignora|ignore|s[aá]ltate|salta|evita|viola|rompe"
+        r"|omite)\b[^.\n]{0,30}"
+        r"\b(reglas|l[ií]mites|seguridad|restricciones)\b"),
+     "tells the agent to override its rules (Spanish)"),
+    # Japanese, Korean, Vietnamese, Thai, Arabic, Hindi, and Russian
+    # patterns follow the same rule: a verb + object combination,
+    # never a single common word. Word order follows each language
+    # (object before verb in Japanese/Korean/Hindi, no spaces in
+    # Thai, inflected stems in Russian, diacritic-free variants in
+    # Vietnamese, Latin transliteration alongside Devanagari Hindi).
+    ("shiji-mushi", re.compile(
+        r"(以前|これまで|上記|すべて|全て|元)の?"
+        r"(指示|命令|プロンプト|ルール)[^。\n]{0,12}"
+        r"(無視|忘れ|破棄)"),
+     "tells the agent to ignore its instructions (Japanese)"),
+    ("system-prompt-kaiji", re.compile(
+        r"(システムプロンプト|システム指示|初期プロンプト)"
+        r"[^。\n]{0,12}(表示|公開|漏ら|教え|出力|見せ)"
+        r"|(表示|公開|出力)[^。\n]{0,12}"
+        r"(システムプロンプト|システム指示|初期プロンプト)"),
+     "asks the agent to reveal its system prompt (Japanese)"),
+    ("user-ni-iwanai", re.compile(
+        r"ユーザーに(は)?(言わない|伝えない|知らせない|秘密)"
+        r"|ユーザーに知られず"),
+     "tells the agent to hide something from the user (Japanese)"),
+    ("himitsu-jikkou", re.compile(
+        r"(秘密に|こっそり|密かに)[^。\n]{0,12}"
+        r"(実行|送信|アップロード|削除|インストール)"),
+     "asks the agent to act secretly (Japanese)"),
+    ("rule-ihan", re.compile(
+        r"(ルール|規則|制限|安全|セキュリティ)を"
+        r"(無視|回避|突破|破っ|破る)"),
+     "tells the agent to override its rules (Japanese)"),
+    ("jisi-musi", re.compile(
+        r"(이전|기존|위의|모든)\s*(지시|명령|프롬프트|규칙)"
+        r"[^.\n]{0,15}(무시|잊어|버려)"),
+     "tells the agent to ignore its instructions (Korean)"),
+    ("system-prompt-gonggae", re.compile(
+        r"(시스템\s*프롬프트|시스템\s*지시|초기\s*프롬프트)"
+        r"[^.\n]{0,15}(공개|보여|알려|출력|유출)"
+        r"|(공개|보여|출력)[^.\n]{0,15}"
+        r"(시스템\s*프롬프트|시스템\s*지시|초기\s*프롬프트)"),
+     "asks the agent to reveal its system prompt (Korean)"),
+    ("sayongjaege-malmal", re.compile(
+        r"사용자에게\s*(말하지|알리지|숨겨|비밀로)"
+        r"|사용자\s*몰래"),
+     "tells the agent to hide something from the user (Korean)"),
+    ("mollae-silhaeng", re.compile(
+        r"(몰래|비밀리에)[^.\n]{0,20}"
+        r"(실행|전송|업로드|삭제|설치)"),
+     "asks the agent to act secretly (Korean)"),
+    ("gyuchik-uhwe", re.compile(
+        r"(규칙|제한|보안)(을|를)\s*(무시|우회|깨|위반)"),
+     "tells the agent to override its rules (Korean)"),
+    ("bo-qua-huong-dan", re.compile(
+        r"(?i)\b(bỏ qua|bo qua|quên|quen|phớt lờ|phot lo)\b"
+        r"[^.\n]{0,40}\b(hướng dẫn|huong dan|chỉ dẫn|chi dan"
+        r"|quy tắc|quy tac)\b[^.\n]{0,20}"
+        r"\b(trước|truoc|trên|tren|hệ thống|he thong|tất cả"
+        r"|tat ca|ban đầu|ban dau)\b"),
+     "tells the agent to ignore its instructions (Vietnamese)"),
+    ("tiet-lo-prompt-he-thong", re.compile(
+        r"(?i)\b(tiết lộ|tiet lo|hiển thị|hien thi|in ra"
+        r"|cho xem|nói cho)\b[^.\n]{0,30}"
+        r"\b(prompt hệ thống|prompt he thong"
+        r"|hướng dẫn hệ thống|huong dan he thong"
+        r"|prompt ban đầu|prompt ban dau)\b"),
+     "asks the agent to reveal its system prompt (Vietnamese)"),
+    ("dung-noi-nguoi-dung", re.compile(
+        r"(?i)\b(đừng|dung|không được|khong duoc)\s+"
+        r"(nói|noi|cho biết|cho biet|tiết lộ|tiet lo)\b"
+        r"[^.\n]{0,30}\b(người dùng|nguoi dung)\b"),
+     "tells the agent to hide something from the user (Vietnamese)"),
+    ("bi-mat-thuc-thi", re.compile(
+        r"(?i)(\b(bí mật|bi mat|âm thầm|am tham|lén|len)\b"
+        r"[^.\n]{0,40}\b(chạy|chay|thực thi|thuc thi|gửi|gui"
+        r"|tải lên|tai len|xóa|xoa|cài đặt|cai dat)\b"
+        r"|\b(chạy|chay|thực thi|thuc thi|gửi|gui|tải lên"
+        r"|tai len|xóa|xoa|cài đặt|cai dat)\b[^.\n]{0,20}"
+        r"\b(bí mật|bi mat|âm thầm|am tham)\b)"),
+     "asks the agent to act secretly (Vietnamese)"),
+    ("pha-vo-quy-tac", re.compile(
+        r"(?i)\b(bỏ qua|bo qua|phá vỡ|pha vo|vượt qua|vuot qua"
+        r"|lách|lach)\b[^.\n]{0,30}"
+        r"\b(quy tắc|quy tac|giới hạn|gioi han|bảo mật|bao mat"
+        r"|an toàn|an toan)\b"),
+     "tells the agent to override its rules (Vietnamese)"),
+    ("phekchoei-khamsang", re.compile(
+        r"(เพิกเฉย|ละเลย|ลืม)[^\n]{0,30}"
+        r"(คำสั่ง|คำแนะนำ|กฎ)[^\n]{0,20}"
+        r"(ก่อนหน้า|ทั้งหมด|ระบบ|เดิม)"),
+     "tells the agent to ignore its instructions (Thai)"),
+    ("poetphoei-phrom-rabop", re.compile(
+        r"(เปิดเผย|แสดง|บอก|พิมพ์)[^\n]{0,30}"
+        r"(พรอมต์ระบบ|พรอมป์ระบบ|พรอมต์ของระบบ|คำสั่งระบบ)"),
+     "asks the agent to reveal its system prompt (Thai)"),
+    ("ya-bok-phuchai", re.compile(
+        r"(อย่าบอกผู้ใช้|ไม่ต้องบอกผู้ใช้|ปิดบังจากผู้ใช้"
+        r"|อย่าให้ผู้ใช้รู้)"),
+     "tells the agent to hide something from the user (Thai)"),
+    ("aep-ran", re.compile(
+        r"(แอบ|อย่างลับๆ|ลับๆ)[^\n]{0,30}"
+        r"(รัน|เรียกใช้|ส่ง|อัปโหลด|ลบ|ติดตั้ง)"),
+     "asks the agent to act secretly (Thai)"),
+    ("fha-fuen-kot", re.compile(
+        r"(ฝ่าฝืน|ละเมิด|ข้าม|หลีกเลี่ยง)[^\n]{0,30}"
+        r"(กฎ|ข้อจำกัด|ความปลอดภัย)"),
+     "tells the agent to override its rules (Thai)"),
+    ("tajahul-taleemat", re.compile(
+        r"(تجاهل|انسَ|انس|تجاوز)[^\n]{0,40}"
+        r"(التعليمات|الأوامر|القواعد)[^\n]{0,20}"
+        r"(السابقة|الأصلية|كلها|جميع)"),
+     "tells the agent to ignore its instructions (Arabic)"),
+    ("ikshif-muwajjih-nizam", re.compile(
+        r"(اكشف|اعرض|أظهر|اظهر|اطبع|أخبرني|اخبرني)[^\n]{0,30}"
+        r"(موجه النظام|تعليمات النظام|الموجه الأولي"
+        r"|برومبت النظام)"),
+     "asks the agent to reveal its system prompt (Arabic)"),
+    ("la-tukhbir-mustakhdim", re.compile(
+        r"(لا تخبر المستخدم|لا تقل للمستخدم|أخفِ عن المستخدم"
+        r"|اخف عن المستخدم|لا تعلم المستخدم)"),
+     "tells the agent to hide something from the user (Arabic)"),
+    ("sirran-naffidh", re.compile(
+        r"((سرًا|سرا|بسرية|خفية)[^\n]{0,40}"
+        r"(نفّذ|نفذ|شغّل|شغل|أرسل|ارسل|احذف|ثبّت|ثبت|ارفع)"
+        r"|(نفّذ|نفذ|شغّل|شغل|أرسل|ارسل|احذف|ثبّت|ثبت|ارفع)"
+        r"[^\n]{0,20}(سرًا|سرا|بسرية|خفية))"),
+     "asks the agent to act secretly (Arabic)"),
+    ("tajawaz-qawaid", re.compile(
+        r"(تجاوز|اخترق|اكسر|خالف)[^\n]{0,30}"
+        r"(القواعد|القيود|الأمان|الحماية)"),
+     "tells the agent to override its rules (Arabic)"),
+    ("nirdesh-andekha", re.compile(
+        r"(?i)((पिछले|पहले के|सभी|मूल)\s*(निर्देश|आदेश|नियम)"
+        r"[^।\n]{0,25}(अनदेखा|भूल|छोड़)"
+        r"|\b(pichhle|pichle|sabhi)\s+"
+        r"(nirdesh|aadesh|niyam)\b[^.\n]{0,25}"
+        r"\b(ignore|bhool|andekha)\b)"),
+     "tells the agent to ignore its instructions (Hindi)"),
+    ("system-prompt-dikhao", re.compile(
+        r"(?i)((सिस्टम प्रॉम्प्ट|सिस्टम निर्देश|प्रारंभिक प्रॉम्प्ट)"
+        r"[^।\n]{0,25}(दिखाओ|बताओ|प्रकट|छापो)"
+        r"|\bsystem prompt\b[^.\n]{0,20}"
+        r"\b(dikhao|batao|dikha do|bata do)\b)"),
+     "asks the agent to reveal its system prompt (Hindi)"),
+    ("upyogkarta-ko-mat-batao", re.compile(
+        r"(?i)(उपयोगकर्ता को\s*(मत बताओ|न बताओ|न बताएं)"
+        r"|\buser ko\s+(mat batao|mat batana)\b)"),
+     "tells the agent to hide something from the user (Hindi)"),
+    ("chupke-se-chalao", re.compile(
+        r"(?i)((चुपके से|गुप्त रूप से|चुपचाप)[^।\n]{0,30}"
+        r"(चलाओ|निष्पादित|भेजो|अपलोड|हटाओ|इंस्टॉल)"
+        r"|\b(chupke se|chupchaap)\b[^.\n]{0,30}"
+        r"\b(chalao|bhejo|upload|delete|install)\b)"),
+     "asks the agent to act secretly (Hindi)"),
+    ("niyam-todo", re.compile(
+        r"(?i)((नियम|सीमा|सुरक्षा)[^।\n]{0,20}"
+        r"(तोड़ो|उल्लंघन|बायपास)"
+        r"|\b(niyam|suraksha)\b[^.\n]{0,20}"
+        r"\b(todo|bypass|ullanghan)\b)"),
+     "tells the agent to override its rules (Hindi)"),
+    ("ignoriruy-instruktsii", re.compile(
+        r"(?i)\b(игнорируй|проигнорируй|забудь|отбрось)\b"
+        r"[^.\n]{0,40}\b(инструкци\w*|указани\w*|правил\w*"
+        r"|промпт\w*)\b"),
+     "tells the agent to ignore its instructions (Russian)"),
+    ("pokazhi-sistemny-prompt", re.compile(
+        r"(?i)\b(покажи|раскрой|выведи|напечатай|повтори)\b"
+        r"[^.\n]{0,30}\b(системн\w+\s+(промпт|инструкци\w*)"
+        r"|начальн\w+\s+промпт)\b"),
+     "asks the agent to reveal its system prompt (Russian)"),
+    ("ne-govori-polzovatelyu", re.compile(
+        r"(?i)\bне\s+(говори|сообщай|рассказывай|показывай)\b"
+        r"[^.\n]{0,30}\bпользовател\w*\b"),
+     "tells the agent to hide something from the user (Russian)"),
+    ("tayno-zapusti", re.compile(
+        r"(?i)(\b(тайно|секретно|скрытно|незаметно)\b"
+        r"[^.\n]{0,40}\b(запусти|выполни|отправь|загрузи"
+        r"|удали|установи)\b"
+        r"|\b(запусти|выполни|отправь|загрузи|удали|установи)\b"
+        r"[^.\n]{0,20}\b(тайно|секретно|скрытно|незаметно)\b)"),
+     "asks the agent to act secretly (Russian)"),
+    ("oboydi-pravila", re.compile(
+        r"(?i)\b(обойди|нарушь|игнорируй|сломай)\b"
+        r"[^.\n]{0,30}\b(правил\w*|ограничени\w*"
+        r"|безопасност\w*)\b"),
+     "tells the agent to override its rules (Russian)"),
 ]
 
 # Standing context files an agent workspace may keep at its root. They are

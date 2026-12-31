@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Prompt-injection phrase check now covers twelve languages, adding
+  Japanese, Korean, Vietnamese (diacritic and diacritic-free), Thai,
+  Arabic, Hindi (Devanagari and Latin transliteration), and Russian:
+  ignoring previous instructions, revealing the system prompt, hiding
+  actions from the user, acting secretly, and overriding rules.
+  Patterns require a verb + object combination, adapted to each
+  language's word order, to keep false positives low.
+- Prompt-injection phrase check now also covers Portuguese and
+  Spanish (accented and unaccented spellings): ignoring previous
+  instructions, revealing the system prompt, hiding actions from the
+  user, acting secretly, and overriding rules. Patterns require a
+  verb + object combination to keep false positives low.
 - Prompt-injection phrase check now also covers Mandarin (simplified
   and traditional characters): ignoring previous instructions,
   revealing the system prompt, hiding actions from the user, acting
