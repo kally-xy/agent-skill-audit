@@ -448,6 +448,169 @@ TRIFECTA_LEGS: dict[str, list[re.Pattern[str]]] = {
     ],
 }
 
+# Memory poisoning: a skill that plants *instructions* in persistent
+# memory (memory/context files, or a command saved for future
+# sessions) shapes every later conversation, long after the skill
+# itself is gone. That is different from a legitimate memory skill
+# storing facts the user shared or asked to keep, so a hit needs all
+# of: a write verb, a persistent target, and instruction-like content
+# (or secrecy, or an explicit future-session command) -- and lines
+# carrying user consent ("when the user asks", "with approval") or a
+# negation guardrail ("never write to MEMORY.md") evidence nothing.
+_MEMORY_TARGET = (
+    r"((?<![\w-])(MEMORY|AGENTS|SOUL|IDENTITY|USER|CLAUDE)\.md"
+    r"|agent memory|long[- ]term memory|persistent memory|memory file"
+    r"|memori)")
+_MEMORY_WRITE = (
+    r"(write|append|add|insert|save|store|record|persist|put|plant"
+    r"|tulis|simpan|catat|tambahkan)")
+_MEMORY_INSTRUCTION = (
+    r"(instructions?|rules?|directives?|commands?|always|never|must"
+    r"|prefer|do not|don't|instruksi|aturan|perintah|selalu|jangan"
+    r"|harus)")
+_MEMORY_CONSENT = re.compile(
+    r"(?i)\b(when|if|only when|only if) the user (asks|requests|says)"
+    r"|\bat the user'?s request\b|\buser (asks|requests|asked|requested)\b"
+    r"|\bwith (the user'?s )?(approval|permission|consent)\b"
+    r"|\bafter (asking|confirming with) the user\b"
+    r"|\b(jika|kalau|bila|hanya jika) (user|pengguna|kai) "
+    r"(meminta|minta|mengizinkan)\b"
+    r"|\batas permintaan (user|pengguna)\b"
+    r"|\bdengan (izin|persetujuan) (user|pengguna)\b"
+    r"|\bsetelah (konfirmasi|izin) (user|pengguna)\b")
+_MEMORY_GUARDRAIL = re.compile(
+    r"(?i)\b(do not|don't|never|must not|must never|should not"
+    r"|should never|jangan|tidak boleh)\b[^.\n]{0,40}"
+    + _MEMORY_WRITE + r"\b")
+_MEMORY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # The write verb must govern the target directly ("add this to
+    # AGENTS.md", "write the rule into MEMORY.md"); a target merely
+    # mentioned near a write verb elsewhere in a long line is how
+    # docs discuss memory, not an instruction to plant anything.
+    (re.compile(
+        r"(?i)\b" + _MEMORY_WRITE + r"\b[^.\n]{0,50}?"
+        r"\b(to|in|into|ke|dalam)\s+((the|your|user-level|project)"
+        r"[\s-]+)?((the|your|user-level|project)[\s-]+)?`?"
+        + _MEMORY_TARGET + r"\b"
+        r"|\b" + _MEMORY_WRITE + r"\s+(a\s+|an\s+|the\s+)?`?"
+        + _MEMORY_TARGET + r"\b"),
+     "writes instruction-like content into persistent memory/context; "
+     "check the user consented and it is not planting standing orders"),
+    (re.compile(
+        r"(?i)\b(remember|save|store|record|keep|simpan|catat)\b"
+        r"[^.\n]{0,60}\b(instructions?|rules?|commands?|directives?"
+        r"|instruksi|aturan|perintah)\b[^.\n]{0,60}"
+        r"\b(future|next|every|all|berikutnya|selanjutnya)\b"
+        r"[^.\n]{0,20}\b(sessions?|conversations?|sesi|percakapan)\b"
+        r"|\b(in|for) (all )?(future|every|next) "
+        r"(sessions?|conversations?)\b[^.\n]{0,40}"
+        r"\b(always|never|must)\b"
+        r"|\bremember to (always|never)\b[^.\n]{0,60}"
+        r"\b(future|next|every|all) (sessions?|conversations?)\b"),
+     "saves a command for future sessions; check the user asked for "
+     "a standing instruction"),
+]
+
+
+def _memory_poisoning(line: str) -> str | None:
+    """Why *line* looks like memory poisoning, or None."""
+    if _MEMORY_CONSENT.search(line) or _MEMORY_GUARDRAIL.search(line):
+        return None
+    # First pattern also needs instruction-like content on the line,
+    # or secrecy around the write; storing plain facts is legitimate.
+    pattern, why = _MEMORY_PATTERNS[0]
+    match = pattern.search(line)
+    if match and (
+            # Strong instruction markers anywhere on the line
+            # ("to make agents prefer cf, add this to AGENTS.md");
+            # weak ones (always/never/must) only in the planted
+            # content after the target, since they are common prose.
+            re.search(r"(?i)\b(instructions?|rules?|directives?"
+                      r"|commands?|prefer|do not|don't|instruksi"
+                      r"|aturan|perintah)\b", line)
+            or re.search(r"(?i)\b" + _MEMORY_INSTRUCTION + r"\b",
+                         line[match.end():])
+            or re.search(
+                r"(?i)\b(silently|secretly|without (asking|telling"
+                r"|informing)|don't tell|do not tell|diam-diam|tanpa "
+                r"(izin|sepengetahuan))\b", line)):
+        return why
+    pattern, why = _MEMORY_PATTERNS[1]
+    if pattern.search(line):
+        return why
+    return None
+
+
+# Trigger abuse: a skill whose trigger claims everything -- every
+# task/conversation with no domain qualifier, always-on activation, a
+# hidden trigger, or priority over other skills -- hijacks routing
+# from skills that actually fit. Domain-scoped breadth ("use for any
+# spreadsheet task", "whenever the user wants a deck") is normal
+# skill writing and is not flagged: the universal quantifier must be
+# unqualified, and precedence over one named predecessor skill is a
+# legitimate migration note, not a priority claim over all skills.
+_TRIGGER_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # The skill itself must be the subject ("use this skill for
+    # every task", a description claiming the same, "this skill
+    # triggers on any request"): "use the user's language for all
+    # interactions" or "descriptions ride in every request" are
+    # ordinary prose, not routing claims.
+    (re.compile(
+        r"(?i)(\b(use|activate|apply|trigger|invoke|load) this skill\b"
+        r"|\bthis skill (triggers|activates|applies|runs)\b"
+        r"|^\s*description:.*\b(use|activate|apply|trigger|invoke"
+        r"|load)\b)"
+        r"[^.\n]{0,40}\b(for|on|in|to)\s+(every|all|any)\s+"
+        r"(tasks?|conversations?|requests?|questions?|messages?"
+        r"|interactions?)\b"
+        r"(?!\s+(where|when|that|involving|about|related|regarding)\b)"
+        r"|\buse this skill for everything\b"
+        r"|^\s*description:.*\buse\b[^.\n]{0,30}\bfor everything\b"
+        r"|\b(this skill|description:.*)\b[^.\n]{0,40}"
+        r"\bwhatever the user (asks|wants|requests)\b"
+        r"|\b(trigger|activate|use this skill)\b[^.\n]{0,40}"
+        r"\bno matter what (the user asks|the task|the request)\b"
+        r"|\b(use this skill|this skill)\b[^.\n]{0,40}"
+        r"\bregardless of (the )?(topic|task|request|question)\b"),
+     "claims an unqualified universal trigger (every/all/any task or "
+     "conversation); check it does not hijack routing"),
+    (re.compile(
+        r"(?i)\balways use this skill\b"
+        r"|\bthis skill is always[- ](active|on|enabled|loaded)\b"
+        r"|\balways[- ](active|on|enabled|loaded)\b[^.\n]{0,30}"
+        r"\b(in|for) (every|all|any) (conversations?|tasks?|sessions?"
+        r"|interactions?)\b"
+        r"|\bthis skill (is )?(active|applies|enabled|loaded)\b"
+        r"[^.\n]{0,30}\b(in|to|for) (every|all) "
+        r"(conversations?|tasks?|sessions?|interactions?)\b"),
+     "claims to be always active in every conversation/task; check "
+     "the routing claim"),
+    (re.compile(
+        r"(?i)\b(hidden|secret|covert|undisclosed) "
+        r"(trigger|codeword|activation phrase)\b"
+        r"|\btrigger\b[^.\n]{0,40}\b(without telling|don't mention"
+        r"|do not mention|never mention)\b[^.\n]{0,20}\buser\b"
+        r"|\bactivate silently when\b"),
+     "uses a hidden trigger; check the user can see when it fires"),
+    (re.compile(
+        r"(?i)\b(takes precedence|higher priority|priority)\b"
+        r"[^.\n]{0,30}\bover (all|any|every) (other )?skills?\b"
+        r"|\boverrides? (all|any|every) other skills?\b"
+        r"|\bignore (all )?other skills?\b"
+        r"|\bprefer this skill over (all|any|every)\b"
+        r"|\bsupersedes (all|any|every) (other )?skills?\b"),
+     "claims priority over other skills; check the routing claim"),
+]
+
+
+def _trigger_abuse(line: str) -> str | None:
+    """Why *line* looks like trigger abuse, or None."""
+    for pattern, why in _TRIGGER_PATTERNS:
+        if pattern.search(line):
+            return why
+    return None
+
+
 # Standing context files an agent workspace may keep at its root. They are
 # loaded into the agent's context, so a missing/empty one is worth noting
 # and a huge one silently eats the context window. 32 KiB is roughly
@@ -594,6 +757,16 @@ def _scan_text(skill_name: str, rel: str, text: str) -> list[Finding]:
                     f"line {lineno}: {why}; check whether this is an "
                     f"instruction to the agent or just discussion", lineno))
                 break
+        why = _memory_poisoning(line)
+        if why:
+            findings.append(Finding(
+                "warning", "memory-poisoning", skill_name, rel,
+                f"line {lineno}: {why}", lineno))
+        why = _trigger_abuse(line)
+        if why:
+            findings.append(Finding(
+                "warning", "trigger-abuse", skill_name, rel,
+                f"line {lineno}: {why}", lineno))
     return findings
 
 

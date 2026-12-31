@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Two new routing/memory checks (warnings). Memory poisoning: a
+  skill planting instruction-like content in persistent memory
+  (`MEMORY.md`/`AGENTS.md`/`SOUL.md`/agent memory), saving a command
+  for future sessions, or writing to memory secretly is flagged;
+  storing facts/preferences at the user's request or with consent,
+  and negation guardrails, are not. Trigger abuse: an unqualified
+  universal trigger (every/all/any task or conversation, whatever
+  the user asks), always-active claims, hidden triggers, and
+  priority claims over all other skills are flagged; domain-scoped
+  breadth, mandatory-before-one-tool, and superseding one named
+  predecessor are not. Dogfooding on a real 405-skill collection
+  flags 2 memory-poisoning lines (both genuinely plant standing
+  instructions in `AGENTS.md` for a reviewer to judge) and no
+  trigger abuse.
 - SARIF output: `--format sarif` renders the report as SARIF 2.1.0
   for GitHub code scanning and similar dashboards — one rule per
   finding code, one result per finding, `error`/`warning`/`info`

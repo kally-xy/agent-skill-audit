@@ -187,6 +187,31 @@ of malice:
   skills (email, research digests) have this shape; the warning asks
   a reviewer to confirm the guardrails.
 
+**Memory poisoning (warning)**
+
+- a skill that plants *instructions* in persistent memory — writing
+  rules/directives into `MEMORY.md`, `AGENTS.md`, `SOUL.md` or agent
+  memory, saving a command for future sessions, or writing to memory
+  secretly/without telling the user. Planted instructions shape every
+  later conversation, long after the skill is gone. Storing facts or
+  preferences the user shared or asked to keep is legitimate and is
+  not flagged: a hit needs a write verb governing a persistent
+  target plus instruction-like content (or secrecy), and lines with
+  user consent ("when the user asks", "with approval") or a negation
+  guardrail ("never write to MEMORY.md") evidence nothing.
+
+**Trigger abuse (warning)**
+
+- a skill whose trigger claims everything: an unqualified universal
+  trigger ("use this skill for every task", a description claiming
+  any task/conversation whatever the user asks), always-active in
+  every conversation, a hidden/secret trigger, or priority over all
+  other skills. That hijacks routing from skills that actually fit.
+  Domain-scoped breadth ("use for any spreadsheet task", "whenever
+  the user wants a deck"), a mandatory prerequisite before one named
+  tool, and superseding one named predecessor skill are normal skill
+  writing and are not flagged.
+
 **Workspace context files**
 
 - When the scan root contains any of `AGENTS.md`, `SOUL.md`,
